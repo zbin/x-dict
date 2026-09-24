@@ -1,0 +1,17 @@
+[package]
+name = "x-dict-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Bounded MDict reader spike for x-dict."
+
+[lints]
+workspace = true
+
+[dependencies]
+html5ever = "0.27"
+markup5ever_rcdom = "0.3"
+rs-mdict = "0.1.1"
+tendril = "0.4"
+x-dict-domain = { path = "../x-dict-domain" }

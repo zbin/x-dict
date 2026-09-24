@@ -1,0 +1,31 @@
+{
+  "name": "x-dict",
+  "version": "0.0.1",
+  "description": "A local MDict desktop and CLI dictionary.",
+  "license": "MIT",
+  "author": "",
+  "type": "module",
+  "bin": {
+    "x-dict": "./src/cli.ts"
+  },
+  "scripts": {
+    "dev": "bun --hot src/app.tsx",
+    "build": "bun build src/app.tsx --outdir dist", 
+    "cli": "bun src/cli.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@gpuix/native": "0.10.0",
+    "@gpuix/react": "0.10.0",
+    "htmlparser2": "10.0.0",
+    "js-mdict": "6.0.6",
+    "react": "19.2.4"
+  },
+  "devDependencies": {
+    "@types/bun": "1.2.0",
+    "@types/react": "19.2.0",
+    "typescript": "5.3.3",
+    "vitest": "4.0.18"
+  }
+}

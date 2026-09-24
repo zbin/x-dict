@@ -1,0 +1,14 @@
+[package]
+name = "x-dict-gpui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Platform-neutral GPUI shell for x-dict."
+
+[lints]
+workspace = true
+
+[dependencies]
+# gpui-kit pins the compatible GPUI, gpui-base, and gpui-component releases.
+gpui-kit = "0.6.6"
