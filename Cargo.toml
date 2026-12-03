@@ -1,13 +1,20 @@
 [workspace]
-members = ["crates/x-dict-domain", "crates/x-dict-core", "crates/x-dict-cli", "crates/x-dict-gpui", "apps/desktop"]
+members = [
+    "crates/x-dict-domain",
+    "crates/x-dict-core",
+    "crates/x-dict-ipc",
+    "crates/x-dict-kernel",
+    "crates/x-dict-cli",
+]
+# A TSX app's Rust crate is a workspace of its own: `nsh` builds it alone.
+exclude = ["ext"]
 resolver = "2"
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.97"
 license = "MIT"
-description = "A local MDict desktop and CLI dictionary."
 
 [workspace.dependencies]
 serde = { version = "1.0", features = ["derive"] }

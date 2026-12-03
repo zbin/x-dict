@@ -1,48 +1,37 @@
 # x-dict CLI
 
-`x-dict` is a small command-line adapter over `x-dict-core`. It discovers local
-MDict `.mdx` files, performs exact lookup through `DictionaryService`, and
-renders the shared `DefinitionDocument` as plain text or JSON. Parsing and
-normalization remain in the core crate; the CLI does not implement another
-MDict or HTML parser.
+`x-dict` sends local IPC requests to `x-dict-daemon` and formats the response
+as plain text or JSON. The daemon owns the loaded dictionary collection and
+the resources it resolves.
 
 ## Usage
 
-```text
-x-dict <WORD> [OPTIONS]
-x-dict dictionaries [OPTIONS]
-
-Options:
-  -r, --root <DIR>                 Dictionary root. If omitted, use
-                                   `$XDG_DOCUMENTS_DIR/dict` or
-                                   `$HOME/Documents/dict`.
-  -f, --format <text|json>         Output format (default: text).
-  -d, --dictionary <ID_OR_NAME>    Restrict lookup; repeat this option.
-      --help                      Show help.
-      --version                   Show version.
-```
-
-Examples:
-
 ```bash
-x-dict hello --root "$HOME/Documents/dict"
-x-dict hello --root ./dictionaries --format json
-x-dict hello --dictionary "Oxford" --dictionary other.mdx
-x-dict dictionaries --root ./dictionaries
-x-dict dictionaries --root ./dictionaries --format json
+x-dict status
+x-dict dictionary-word
+x-dict close -d Macmillan
+x-dict search clo --limit 5 -f json
+x-dict dictionaries -f json
+x-dict config
+x-dict set-directories '~/Documents/词典'
+x-dict reload
+x-dict history
+x-dict clear-history
+x-dict notify "Complete"
 ```
 
-Dictionary IDs are root-relative paths (for example `Oxford/main.mdx`). A
-`--dictionary` value may instead be an exact catalog display name.
+`-d` accepts a dictionary ID from `x-dict dictionaries`, an exact display
+name, or an unambiguous part of a display name. Repeat it for multiple
+dictionaries. `-f json` preserves the lookup report's `entries` and
+`diagnostics`. Prefix searches return `suggestions` and `diagnostics`.
+
+The daemon accepts `--config PATH` when it starts. Use `set-directories` to
+change the active collection and keep the rest of its TOML configuration.
+Both clients use the default socket unless `X_DICT_SOCKET` specifies a separate
+running instance. See the [repo README](../../README.md) for installation.
 
 ## Exit status
 
-- `0`: a dictionary listing succeeded, or lookup returned at least one entry;
-- `1`: lookup completed but no selected dictionary contained the exact word;
-- `2`: the root cannot be discovered/read, a requested dictionary argument is
-  invalid, or another fatal command error occurred.
-
-Discovery is best-effort for individual malformed files: diagnostics remain
-visible in both formats. A root read failure is fatal. JSON lookup output has a
-`response.entries` array and a `diagnostics` array; JSON dictionary listing has
-`dictionaries` and `diagnostics` arrays.
+- `0` means the command succeeded.
+- `1` means lookup or prefix search found no matches.
+- `2` means the request was invalid or the daemon could not serve it.

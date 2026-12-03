@@ -6,11 +6,13 @@
 //! through [`crate::MdxDictionary`] when they need to read records.
 
 use std::{
+    collections::HashMap,
     fmt,
     fs,
     path::{Path, PathBuf},
 };
 
+use rust_mdict::Mdd;
 use x_dict_domain::DictionaryMetadata;
 
 use crate::{MdxDictionary, MdxHeader};
@@ -26,6 +28,8 @@ pub struct DictionaryCatalogEntry {
     pub header: MdxHeader,
     /// Number of indexed keys reported by the MDX reader.
     pub key_count: usize,
+    /// Readable MDD volumes associated with this MDX, in volume order.
+    pub mdd_paths: Vec<PathBuf>,
 }
 
 impl DictionaryCatalogEntry {
@@ -59,9 +63,14 @@ impl fmt::Display for DiscoveryDiagnostic {
 }
 
 /// The dictionaries and per-entry diagnostics found below a directory.
+///
+/// Discovery opens each file to read its header and index; [`DictionaryCatalog::discover_roots_with_readers`]
+/// hands those readers to the caller instead of dropping them, so a service
+/// does not open every dictionary a second time.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DictionaryCatalog {
     root: Option<PathBuf>,
+    roots: Vec<PathBuf>,
     entries: Vec<DictionaryCatalogEntry>,
     diagnostics: Vec<DiscoveryDiagnostic>,
 }
@@ -74,14 +83,52 @@ impl DictionaryCatalog {
     /// and diagnostics are sorted by their root-relative path, independent of
     /// filesystem directory iteration order.
     pub fn discover(root: impl AsRef<Path>) -> Self {
+        Self::discover_opening(root).0
+    }
+
+    /// [`Self::discover`] that also returns the readers it opened.
+    ///
+    /// Discovery reads each file's header and key index, so the reader it used
+    /// is ready for lookups. Handing it on saves opening every dictionary a
+    /// second time, which doubled startup on a real collection.
+    pub fn discover_opening(root: impl AsRef<Path>) -> (Self, OpenedDictionaries) {
         let root = root.as_ref().to_path_buf();
         let mut catalog = Self {
             root: Some(root.clone()),
+            roots: vec![root.clone()],
             ..Self::default()
         };
+        let mut opened = OpenedDictionaries::default();
         let candidates = collect_candidates(&root, &mut catalog.diagnostics);
-        catalog.open_candidates(root, candidates);
-        catalog
+        catalog.open_candidates(root, candidates, &mut opened);
+        (catalog, opened)
+    }
+    /// Scans multiple configured directories in stable order.
+    ///
+    /// Entries use root-relative identifiers. Collisions are retained with a
+    /// deterministic `#2`, `#3`, ... suffix and reported as diagnostics.
+    pub fn discover_roots(roots: &[PathBuf]) -> Self {
+        Self::discover_roots_opening(roots).0
+    }
+
+    /// [`Self::discover_roots`] that also returns the readers it opened.
+    ///
+    /// See [`Self::discover_opening`] for why that matters.
+    pub fn discover_roots_opening(roots: &[PathBuf]) -> (Self, OpenedDictionaries) {
+        let mut catalog = Self {
+            root: roots.first().cloned(),
+            roots: roots.to_vec(),
+            ..Self::default()
+        };
+        let mut opened = OpenedDictionaries::default();
+        let mut used = std::collections::BTreeSet::new();
+        for root in roots {
+            let candidates = collect_candidates(root, &mut catalog.diagnostics);
+            catalog.open_candidates_with_ids(root.clone(), candidates, &mut used, &mut opened);
+        }
+        catalog.entries.sort_by(|left, right| left.metadata.id.cmp(&right.metadata.id));
+        catalog.diagnostics.sort_by(|left, right| left.path.cmp(&right.path));
+        (catalog, opened)
     }
 
     /// Alias for [`Self::discover`] emphasizing that this operation scans.
@@ -93,104 +140,200 @@ impl DictionaryCatalog {
     /// variables. Platform adapters may choose a different root and call
     /// [`Self::discover`] instead.
     pub fn discover_default() -> Self {
+        Self::discover_default_opening().0
+    }
+
+    /// [`Self::discover_default`] that also returns the readers it opened.
+    pub fn discover_default_opening() -> (Self, OpenedDictionaries) {
         match default_dictionary_root() {
-            Some(root) => Self::discover(root),
-            None => Self {
-                diagnostics: vec![DiscoveryDiagnostic {
-                    path: PathBuf::from("$HOME/Documents/dict"),
-                    error: "cannot determine default dictionary directory: HOME is unset"
-                        .to_owned(),
-                }],
-                ..Self::default()
-            },
+            Some(root) => Self::discover_opening(root),
+            None => (
+                Self {
+                    diagnostics: vec![DiscoveryDiagnostic {
+                        path: PathBuf::from("$HOME/Documents/dict"),
+                        error: "cannot determine default dictionary directory: HOME is unset"
+                            .to_owned(),
+                    }],
+                    ..Self::default()
+                },
+                OpenedDictionaries::default(),
+            ),
         }
+    }
+    /// Returns all configured roots in their supplied order.
+    pub fn roots(&self) -> &[PathBuf] {
+        &self.roots
     }
 
     /// Returns the supplied root, or `None` when no default could be selected.
-    pub fn root(&self) -> Option<&Path> {
-        self.root.as_deref()
-    }
-
+    pub fn root(&self) -> Option<&Path> { self.root.as_deref() }
     /// Returns successfully opened dictionary metadata in stable order.
-    pub fn entries(&self) -> &[DictionaryCatalogEntry] {
-        &self.entries
+    pub fn entries(&self) -> &[DictionaryCatalogEntry] { &self.entries }
+    /// Alias for entries.
+    pub fn dictionaries(&self) -> &[DictionaryCatalogEntry] { self.entries() }
+    /// Returns all discovery diagnostics.
+    pub fn diagnostics(&self) -> &[DiscoveryDiagnostic] { &self.diagnostics }
+
+    fn open_candidates(&mut self, root: PathBuf, candidates: Vec<PathBuf>, opened: &mut OpenedDictionaries) {
+        let mut used = self.entries.iter().map(|entry| entry.metadata.id.clone()).collect();
+        self.open_candidates_with_ids(root, candidates, &mut used, opened);
+        self.entries.sort_by(|left, right| left.metadata.id.cmp(&right.metadata.id));
+        self.diagnostics.sort_by(|left, right| left.path.cmp(&right.path));
     }
 
-    /// Alias for [`Self::entries`].
-    pub fn dictionaries(&self) -> &[DictionaryCatalogEntry] {
-        self.entries()
-    }
-
-    /// Returns all failures encountered while scanning or opening candidates.
-    pub fn diagnostics(&self) -> &[DiscoveryDiagnostic] {
-        &self.diagnostics
-    }
-
-    fn open_candidates(&mut self, root: PathBuf, candidates: Vec<PathBuf>) {
+    fn open_candidates_with_ids(
+        &mut self,
+        root: PathBuf,
+        candidates: Vec<PathBuf>,
+        used: &mut std::collections::BTreeSet<x_dict_domain::DictionaryId>,
+        opened: &mut OpenedDictionaries,
+    ) {
         for path in candidates {
             let relative = path
                 .strip_prefix(&root)
                 .unwrap_or(path.as_path())
                 .to_string_lossy()
                 .replace('\\', "/");
-            let id = match x_dict_domain::DictionaryId::new(relative) {
+            let mut id = match x_dict_domain::DictionaryId::new(relative.clone()) {
                 Ok(id) => id,
                 Err(error) => {
-                    self.diagnostics.push(DiscoveryDiagnostic {
-                        path,
-                        error: error.to_string(),
-                    });
+                    self.diagnostics.push(DiscoveryDiagnostic { path, error: error.to_string() });
                     continue;
                 }
             };
-
+            if used.contains(&id) {
+                let mut suffix = 2;
+                loop {
+                    let candidate = x_dict_domain::DictionaryId::new(format!("{relative}#{suffix}"))
+                        .expect("path-derived collision identifier is valid");
+                    if used.insert(candidate.clone()) {
+                        self.diagnostics.push(DiscoveryDiagnostic {
+                            path: path.clone(),
+                            error: format!("dictionary identifier collision for {relative:?}; using {candidate}"),
+                        });
+                        id = candidate;
+                        break;
+                    }
+                    suffix += 1;
+                }
+            } else {
+                used.insert(id.clone());
+            }
             match MdxDictionary::open(&path) {
                 Ok(dictionary) => {
                     let name = display_name(&path, &root, dictionary.header());
+                    let mdd_paths = associated_mdd_paths(&path, &mut self.diagnostics);
                     self.entries.push(DictionaryCatalogEntry {
-                        metadata: DictionaryMetadata { id, name },
+                        metadata: DictionaryMetadata { id: id.clone(), name },
                         path,
                         header: dictionary.header().clone(),
                         key_count: dictionary.key_count(),
+                        mdd_paths,
                     });
+                    opened.by_id.insert(id, dictionary);
                 }
-                Err(error) => self.diagnostics.push(DiscoveryDiagnostic {
-                    path,
-                    error: error.to_string(),
-                }),
+                Err(error) => self.diagnostics.push(DiscoveryDiagnostic { path, error: error.to_string() }),
             }
         }
-        self.entries
-            .sort_by(|left, right| left.metadata.id.cmp(&right.metadata.id));
-        self.diagnostics.sort_by(|left, right| left.path.cmp(&right.path));
+    }
+}
+
+/// Readers opened while discovering a catalog, keyed by dictionary id.
+///
+/// Discovery already read each file's header and index, so these are the same
+/// readers a service would open. Passing them on halves startup.
+#[derive(Debug, Default)]
+pub struct OpenedDictionaries {
+    by_id: HashMap<x_dict_domain::DictionaryId, MdxDictionary>,
+}
+
+impl OpenedDictionaries {
+    /// Takes the reader for `id`, if discovery opened one.
+    pub fn take(&mut self, id: &x_dict_domain::DictionaryId) -> Option<MdxDictionary> {
+        self.by_id.remove(id)
+    }
+
+    /// Returns how many readers are still held.
+    pub fn len(&self) -> usize {
+        self.by_id.len()
+    }
+
+    /// Returns whether no reader is held.
+    pub fn is_empty(&self) -> bool {
+        self.by_id.is_empty()
+    }
+
+    /// Drops the readers discovery opened.
+    pub fn clear(&mut self) {
+        self.by_id.clear();
     }
 }
 
 /// Returns the default dictionary directory without platform-specific code.
-///
-/// `XDG_DOCUMENTS_DIR` takes precedence when non-empty. Otherwise the
-/// directory is `$HOME/Documents/dict`. Platform services can provide a
-/// different root to [`DictionaryCatalog::discover`] when needed.
+//
+/// `XDG_DOCUMENTS_DIR` takes precedence when non-empty. Otherwise the existing
+/// `$HOME/Documents/dict` directory is preferred, with `$HOME/Documents/词典`
+/// used when the former does not exist. If neither HOME directory exists, the
+/// conventional `dict` path is retained so discovery can report its failure.
+/// Platform services can provide a different root to [`DictionaryCatalog::discover`]
+/// when needed.
 pub fn default_dictionary_root() -> Option<PathBuf> {
-    default_dictionary_root_from(
+    default_dictionary_root_from_filesystem(
         std::env::var_os("XDG_DOCUMENTS_DIR"),
         std::env::var_os("HOME"),
     )
 }
 
+#[cfg(test)]
 fn default_dictionary_root_from(
     xdg_documents_dir: Option<std::ffi::OsString>,
     home: Option<std::ffi::OsString>,
 ) -> Option<PathBuf> {
-    xdg_documents_dir
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            home.filter(|value| !value.is_empty())
-                .map(|value| PathBuf::from(value).join("Documents"))
-        })
-        .map(|path| path.join("dict"))
+    default_dictionary_root_from_candidates(xdg_documents_dir, home, false, false)
 }
+
+fn default_dictionary_root_from_filesystem(
+    xdg_documents_dir: Option<std::ffi::OsString>,
+    home: Option<std::ffi::OsString>,
+) -> Option<PathBuf> {
+    let home_path = home.as_ref().filter(|value| !value.is_empty()).map(PathBuf::from);
+    let (primary_exists, alternate_exists) = home_path
+        .as_ref()
+        .map(|home| {
+            (
+                home.join("Documents").join("dict").is_dir(),
+                home.join("Documents").join("词典").is_dir(),
+            )
+        })
+        .unwrap_or((false, false));
+    default_dictionary_root_from_candidates(
+        xdg_documents_dir,
+        home,
+        primary_exists,
+        alternate_exists,
+    )
+}
+
+fn default_dictionary_root_from_candidates(
+    xdg_documents_dir: Option<std::ffi::OsString>,
+    home: Option<std::ffi::OsString>,
+    primary_exists: bool,
+    alternate_exists: bool,
+) -> Option<PathBuf> {
+    if let Some(path) = xdg_documents_dir.filter(|value| !value.is_empty()) {
+        return Some(PathBuf::from(path).join("dict"));
+    }
+
+    home.filter(|value| !value.is_empty()).map(|value| {
+        let documents = PathBuf::from(value).join("Documents");
+        if !primary_exists && alternate_exists {
+            documents.join("词典")
+        } else {
+            documents.join("dict")
+        }
+    })
+}
+
 
 fn collect_candidates(root: &Path, diagnostics: &mut Vec<DiscoveryDiagnostic>) -> Vec<PathBuf> {
     let mut candidates = Vec::new();
@@ -297,6 +440,30 @@ fn display_name(path: &Path, root: &Path, header: &MdxHeader) -> String {
         .unwrap_or_else(|| path.to_string_lossy().into_owned())
 }
 
+fn associated_mdd_paths(mdx_path: &Path, diagnostics: &mut Vec<DiscoveryDiagnostic>) -> Vec<PathBuf> {
+    let Some(stem) = mdx_path.file_stem().and_then(|stem| stem.to_str()) else {
+        return Vec::new();
+    };
+    let Some(parent) = mdx_path.parent() else { return Vec::new() };
+    let mut paths = Vec::new();
+    for suffix in 0.. {
+        let filename = if suffix == 0 { format!("{stem}.mdd") } else { format!("{stem}.{suffix}.mdd") };
+        let path = parent.join(filename);
+        if !path.exists() {
+            if suffix == 0 { continue; }
+            break;
+        }
+        match Mdd::new(&path) {
+            Ok(_) => paths.push(path),
+            Err(error) => diagnostics.push(DiscoveryDiagnostic {
+                path,
+                error: format!("failed to open associated MDD: {error}"),
+            }),
+        }
+    }
+    paths
+}
+
 #[cfg(test)]
 mod tests {
     use super::{default_dictionary_root_from, DictionaryCatalog};
@@ -304,6 +471,7 @@ mod tests {
         ffi::OsString,
         fs,
         path::{Path, PathBuf},
+        sync::atomic::{AtomicU64, Ordering},
         time::{SystemTime, UNIX_EPOCH},
     };
 
@@ -311,11 +479,15 @@ mod tests {
 
     impl TempDirectory {
         fn new() -> Self {
+            static COUNTER: AtomicU64 = AtomicU64::new(0);
             let nonce = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .expect("system clock before epoch")
                 .as_nanos();
-            let path = std::env::temp_dir().join(format!("x-dict-catalog-{nonce}"));
+            let sequence = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "x-dict-catalog-{}-{nonce}-{sequence}", std::process::id(),
+            ));
             fs::create_dir(&path).expect("create temporary catalog directory");
             Self(path)
         }
@@ -325,14 +497,57 @@ mod tests {
         }
     }
 
+    fn invalid(path: &Path) {
+        fs::write(path, b"not an mdx file").expect("write invalid mdx");
+    }
+
     impl Drop for TempDirectory {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
     }
 
-    fn invalid(path: &Path) {
-        fs::write(path, b"not an mdx file").expect("write invalid mdx");
+    #[test]
+    fn default_root_falls_back_to_chinese_documents_directory() {
+        assert_eq!(
+            super::default_dictionary_root_from_candidates(
+                None,
+                Some(OsString::from("/home/user")),
+                false,
+                true,
+            ),
+            Some(PathBuf::from("/home/user/Documents/词典")),
+        );
+        assert_eq!(
+            super::default_dictionary_root_from_candidates(
+                None,
+                Some(OsString::from("/home/user")),
+                true,
+                true,
+            ),
+            Some(PathBuf::from("/home/user/Documents/dict")),
+        );
+    }
+
+    #[test]
+    fn xdg_default_root_stays_preferred_over_home_fallback() {
+        assert_eq!(
+            super::default_dictionary_root_from_candidates(
+                Some(OsString::from("/custom/Documents")),
+                Some(OsString::from("/home/user")),
+                false,
+                true,
+            ),
+            Some(PathBuf::from("/custom/Documents/dict")),
+        );
+    }
+
+    #[test]
+    fn default_root_input_output_helper_does_not_require_filesystem() {
+        assert_eq!(
+            default_dictionary_root_from(None, Some(OsString::from("/home/user"))),
+            Some(PathBuf::from("/home/user/Documents/dict")),
+        );
     }
 
     #[test]

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- macOS artwork sits inset on a transparent canvas: 824px of art in 1024. -->
+  <rect x="100" y="100" width="824" height="824" rx="184" fill="#1c1c1e"/>
+  <rect x="100" y="100" width="824" height="824" rx="184" fill="none" stroke="#3a3a3c" stroke-width="6"/>
+  <!-- An open book: two pages meeting at a spine. -->
+  <path d="M512 330 C440 288 352 276 268 292 L268 736 C352 720 440 732 512 774 Z" fill="#f5f5f7"/>
+  <path d="M512 330 C584 288 672 276 756 292 L756 736 C672 720 584 732 512 774 Z" fill="#ebebf0"/>
+  <path d="M512 330 L512 774" stroke="#1c1c1e" stroke-width="12" stroke-linecap="round"/>
+  <!-- The letter x on the left page, drawn as two strokes. -->
+  <path d="M330 452 L438 618 M438 452 L330 618" stroke="#0a84ff" stroke-width="34" stroke-linecap="round" fill="none"/>
+  <!-- Three definition lines on the right page. -->
+  <path d="M590 470 H700 M590 530 H700 M590 590 H660" stroke="#8e8e93" stroke-width="20" stroke-linecap="round"/>
+</svg>

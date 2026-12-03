@@ -1,13 +1,22 @@
 [package]
 name = "x-dict-domain"
-version.workspace = true
-edition.workspace = true
-rust-version.workspace = true
-license.workspace = true
+# A TSX app's Rust lives in an `ext/` crate outside this workspace, so this
+# crate states what it needs itself instead of inheriting it here.
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "MIT"
 description = "Platform-independent domain model for x-dict."
 
-[lints]
-workspace = true
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
 
 [dependencies]
-serde.workspace = true
+serde = { version = "1.0", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1.0"

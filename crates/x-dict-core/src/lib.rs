@@ -3,9 +3,10 @@
 //! This crate opens `.mdx` records, provides [`DictionaryService`] for exact
 //! lookup and bounded normalized-document caching, and provides
 //! [`parse_definition_html`] to convert local dictionary HTML into the
-//! renderer-independent domain model.
-//! The HTML normalizer is tolerant and safe by construction: it does not run
-//! scripts, load CSS, follow links, or fetch remote resources.
+//! renderer-independent domain model. [`sanitize_html_article`] produces a
+//! safe native-reader HTML article with rewritten dictionary resource and entry
+//! URIs. Neither HTML path runs scripts, loads CSS, follows links, or fetches
+//! remote resources.
 //!
 //! [`MdxDictionary::lookup`] remains available as a raw HTML operation for
 //! lower-level adapters; normal application queries should use
@@ -14,17 +15,34 @@
 use std::{collections::BTreeMap, error::Error, fmt, path::{Path, PathBuf}};
 
 use rust_mdict::Mdx;
-
 mod catalog;
+mod document;
+mod config;
+mod entry;
 mod html;
+mod mdd;
 mod service;
 
 pub use service::{
-    DictionaryService, LookupDiagnostic, LookupReport, DEFAULT_ENTRY_CACHE_CAPACITY,
+    DictionaryService, HtmlEntry, HtmlLookupReport, LookupDiagnostic, RenderedEntry,
+    RenderedLookupReport, Suggestion, SuggestionReport, DEFAULT_ENTRY_CACHE_CAPACITY,
+    DEFAULT_SUGGESTIONS_CACHE_CAPACITY,
 };
+pub use document::DefinitionDocument;
 
-pub use catalog::{default_dictionary_root, DictionaryCatalog, DictionaryCatalogEntry, DiscoveryDiagnostic};
-pub use html::{normalize_mdict_html, parse_definition_html};
+pub use catalog::{default_dictionary_root, DictionaryCatalog, DictionaryCatalogEntry, DiscoveryDiagnostic, OpenedDictionaries};
+pub use config::{
+    ConfigError, DictionaryConfig, LoadedDictionaryConfig, SelectionDictionary,
+    default_config_candidates, load_dictionary_config, save_dictionary_config, save_selection_dictionary,
+};
+pub use mdd::{MddDictionary, MddResourceError, MddResourceInfo, MddVolumeInfo};
+pub use html::{normalize_mdict_html, parse_definition_html, parse_odecn_presentation,
+    presentation_entry_for_dictionary, sanitize_html_article, sanitize_html_article_for_dictionary,
+    sanitize_html_article_with_profile};
+pub use entry::{
+    parse_entry, recipe_for_dictionary, Recipe, COLLINS_COBUILD, ENGLISH_USAGE, MACMILLAN,
+    MERRIAM_WEBSTER, OXFORD, READERS_DIGEST,
+};
 /// An opened MDX dictionary and its bounded reader state.
 ///
 /// Opening parses the header and key index. Record blocks are read only by
@@ -100,6 +118,14 @@ impl MdxDictionary {
             headword: entry.key_text,
             html: entry.definition,
         })
+    }
+
+    /// Returns indexed keys beginning with `prefix` without reading definitions.
+    ///
+    /// The returned order is the order supplied by `rs-mdict`; callers that
+    /// combine dictionaries should preserve their selected dictionary order.
+    pub fn prefix_keys(&self, prefix: &str) -> Vec<String> {
+        self.parser.prefix_keys(prefix)
     }
 }
 

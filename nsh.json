@@ -1,0 +1,65 @@
+{
+  "name": "x-dict",
+  "id": "dev.xartifact.x-dict",
+  "version": "0.1.0",
+  "build": 2,
+  "icon": "assets/icon.png",
+  "theme": {
+    "cssVars": {
+      "theme": {
+        "font-editorial": "Georgia, Times New Roman, serif",
+        "radius": "0.5rem"
+      },
+      "light": {
+        "background": "#ffffff",
+        "foreground": "#252a38",
+        "card": "#f7f8fb",
+        "card-foreground": "#252a38",
+        "sidebar": "#f7f8fb",
+        "sidebar-foreground": "#252a38",
+        "muted": "#f3f4f8",
+        "muted-foreground": "#515c70",
+        "accent": "#eeebfa",
+        "accent-foreground": "#53409f",
+        "primary": "#6250b8",
+        "primary-foreground": "#ffffff",
+        "primary-hover": "#53409f",
+        "border": "#dce1ea",
+        "input": "#8791a4",
+        "ring": "#6250b8",
+        "example-rule": "#afa2db",
+        "destructive": "#bb3646"
+      },
+      "dark": {
+        "background": "#191d25",
+        "foreground": "#e9edf5",
+        "card": "#222833",
+        "card-foreground": "#e9edf5",
+        "sidebar": "#141820",
+        "sidebar-foreground": "#e9edf5",
+        "muted": "#222833",
+        "muted-foreground": "#b6c0d0",
+        "accent": "#2a2541",
+        "accent-foreground": "#c9bdfb",
+        "primary": "#b5a6f5",
+        "primary-foreground": "#171322",
+        "primary-hover": "#c9bdfb",
+        "border": "#333c4d",
+        "input": "#68768c",
+        "ring": "#b5a6f5",
+        "example-rule": "#716396",
+        "destructive": "#ff9ca8"
+      }
+    }
+  },
+  "dependencies": {
+    "x-dict-native": {
+      "path": "ext/x-dict-native"
+    }
+  },
+  "capabilities": {
+    "application": true,
+    "clipboard": true,
+    "windows": { "kinds": ["normal"], "max": 1 }
+  }
+}

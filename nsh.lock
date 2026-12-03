@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "packages": [
+    {
+      "name": "x-dict-native",
+      "version": "0.1.0",
+      "path": "ext/x-dict-native",
+      "module": "x-dict-native"
+    }
+  ]
+}

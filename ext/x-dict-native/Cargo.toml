@@ -1,0 +1,16 @@
+[package]
+name = "x-dict-native"
+# Standalone on purpose: `nsh` builds this crate on its own, outside the
+# repository's workspace, and TSX imports it by the name below.
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "MIT"
+description = "Native Shell adapter for the shared x-dict daemon."
+
+[workspace]
+
+[dependencies]
+nsh-core = "0.7.2"
+x-dict-domain = { path = "../../crates/x-dict-domain" }
+x-dict-ipc = { path = "../../crates/x-dict-ipc" }
